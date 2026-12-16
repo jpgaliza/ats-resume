@@ -611,29 +611,91 @@ const HIDEABLE_SECTIONS = new Set([
 	"projects",
 ]);
 
-function buildBroadHeadlineFromContext(contextText: string, language: TailorLanguage): string | null {
-	const text = contextText.toLowerCase();
-	const picks: string[] = [];
-	const rules: [RegExp, string, string][] = [
-		[/projeto|pmo|scrum|kanban|gestão|governança|ágil|agile/, "Gestão de Projetos de TI", "IT Project Management"],
-		[/back-?end|api|rest|servidor|arquitetura/, "Desenvolvedor Back-End", "Back-End Developer"],
-		[/front-?end|interface|\bui\b|\bux\b/, "Desenvolvedor Front-End", "Front-End Developer"],
-		[/dados|sql|postgres|mysql|banco|bi|power bi|excel/, "Banco de Dados & Análise", "Databases & Analytics"],
-		[/full\s*stack|software|web|sistema/, "Desenvolvedor Full Stack", "Full Stack Developer"],
-		[/suporte|infra|rede|linux|windows|cloud/, "Infraestrutura & Suporte de TI", "IT Infrastructure & Support"],
-	];
-	for (const [pattern, ptLabel, enLabel] of rules) {
-		if (pattern.test(text)) picks.push(language === "pt-BR" ? ptLabel : enLabel);
+function dedupeHeadlineParts(parts: string[]): string[] {
+	const hasFullStack = parts.some((p) => /full\s*-?\s*stack/i.test(p));
+	const filtered: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of parts) {
+		const part = raw.trim();
+		if (!part || part.length > 36) continue;
+		// Never pair Full Stack with redundant Front-End or Back-End tokens.
+		if (hasFullStack && /\b(front\s*-?\s*end|back\s*-?\s*end)\b/i.test(part)) continue;
+		const key = part.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		filtered.push(part);
 	}
-	if (picks.length < 2) return null;
-	return [...new Set(picks)].slice(0, 4).join(" | ");
+	return filtered.slice(0, 4);
+}
+
+function buildBroadHeadlineFromContext(roleText: string, jobDescription: string, language: TailorLanguage): string {
+	const role = roleText.toLowerCase();
+	const full = `${role} ${jobDescription.toLowerCase()}`;
+	const isPt = language === "pt-BR";
+
+	// 1. Pick strictly ONE primary role (mutually exclusive: Full Stack vs Back-End vs Front-End vs PMO/Data/Infra).
+	let primary: string;
+	if (/pmo|gest[aã]o de projetos|gerente de projetos|project manag|scrum master|agile/.test(role)) {
+		primary = isPt ? "Gestão de Projetos de TI" : "IT Project Management";
+	} else if (/back\s*-?\s*end/.test(role) && !/full\s*-?\s*stack/.test(role)) {
+		primary = isPt ? "Desenvolvedor Back-End" : "Back-End Developer";
+	} else if (/front\s*-?\s*end/.test(role) && !/full\s*-?\s*stack/.test(role)) {
+		primary = isPt ? "Desenvolvedor Front-End" : "Front-End Developer";
+	} else if (/suporte|infraestrutura|help\s*desk/.test(role)) {
+		primary = isPt ? "Infraestrutura & Suporte de TI" : "IT Infrastructure & Support";
+	} else if (/dados|data|bi\b|analytics/.test(role) && !/desenvolvedor|developer|engineer/.test(role)) {
+		primary = isPt ? "Análise de Dados & BI" : "Data Analysis & BI";
+	} else if (/full\s*-?\s*stack|desenvolvedor|developer|engenheir|engineer|software/.test(role)) {
+		primary = isPt ? "Desenvolvedor Full Stack" : "Full Stack Developer";
+	} else if (/pmo|gest[aã]o de projetos|governan[cç]a de ti/.test(full)) {
+		primary = isPt ? "Gestão de Projetos de TI" : "IT Project Management";
+	} else if (/back\s*-?\s*end/.test(full) && !/front\s*-?\s*end|full\s*-?\s*stack/.test(full)) {
+		primary = isPt ? "Desenvolvedor Back-End" : "Back-End Developer";
+	} else if (/front\s*-?\s*end/.test(full) && !/back\s*-?\s*end|full\s*-?\s*stack/.test(full)) {
+		primary = isPt ? "Desenvolvedor Front-End" : "Front-End Developer";
+	} else {
+		primary = isPt ? "Desenvolvedor Full Stack" : "Full Stack Developer";
+	}
+
+	// 2. Append 2-3 complementary broad IT areas (never repeating another dev specialization).
+	const complements: string[] = [];
+	const addIf = (cond: boolean, ptLabel: string, enLabel: string) => {
+		if (cond) complements.push(isPt ? ptLabel : enLabel);
+	};
+
+	addIf(/engenharia|software|arquitetura|sistemas/.test(full), "Engenharia de Software", "Software Engineering");
+	addIf(/banco|sql|postgres|mysql|modelagem/.test(full), "Banco de Dados", "Databases");
+	addIf(
+		!/gest[aã]o de projetos|project management/i.test(primary) && /projeto|scrum|kanban|pmo|[aá]gil|agile/.test(full),
+		"Gestão de Projetos",
+		"Project Management",
+	);
+	addIf(
+		!/an[aá]lise de dados|data analysis/i.test(primary) && /dados|power bi|excel|indicador|analytics/.test(full),
+		"Análise de Dados",
+		"Data Analysis",
+	);
+	addIf(/api|rest|integra[cç][aã]o/.test(full), "Arquitetura de APIs", "API Architecture");
+	addIf(
+		!/infraestrutura|infrastructure/i.test(primary) && /suporte|infra|linux|redes|cloud|docker/.test(full),
+		"Infraestrutura & DevOps",
+		"Infrastructure & DevOps",
+	);
+	if (complements.length < 2) {
+		complements.push(isPt ? "Sistemas Web" : "Web Systems");
+		complements.push(isPt ? "Banco de Dados" : "Databases");
+	}
+
+	return dedupeHeadlineParts([primary, ...complements])
+		.join(" | ")
+		.slice(0, 82);
 }
 
 function normalizeTailoredHeadline(
 	rawHeadline: string,
-	originalHeadline: string,
 	language: TailorLanguage,
-	jobContext = "",
+	roleText = "",
+	jobDescription = "",
 ): string {
 	const stripped = stripHtml(rawHeadline)
 		.replace(
@@ -642,15 +704,25 @@ function normalizeTailoredHeadline(
 		)
 		.trim();
 	const cleaned = language === "pt-BR" ? enforcePortugueseRules(stripped) : stripped;
-	const parts = cleaned
-		.split("|")
-		.map((part) => part.trim())
-		.filter((part) => part.length > 0 && part.length <= 36);
+	const parts = dedupeHeadlineParts(cleaned.split("|"));
 
 	if (parts.length >= 2) {
-		return parts.slice(0, 4).join(" | ").slice(0, 80);
+		// Ensure primary role matches target role when LLM picked a conflicting dev specialization.
+		const roleLower = roleText.toLowerCase();
+		const joinedLower = parts.join(" ").toLowerCase();
+		const roleConflict =
+			(/pmo|gest[aã]o de projetos/.test(roleLower) && !/projeto|pmo/.test(joinedLower)) ||
+			(/back\s*-?\s*end/.test(roleLower) &&
+				!/full\s*-?\s*stack/.test(roleLower) &&
+				/full\s*-?\s*stack|front\s*-?\s*end/.test(joinedLower)) ||
+			(/front\s*-?\s*end/.test(roleLower) &&
+				!/full\s*-?\s*stack/.test(roleLower) &&
+				/full\s*-?\s*stack|back\s*-?\s*end/.test(joinedLower));
+		if (!roleConflict) {
+			return parts.join(" | ").slice(0, 82);
+		}
 	}
-	return buildBroadHeadlineFromContext(jobContext, language) ?? originalHeadline;
+	return buildBroadHeadlineFromContext(roleText, jobDescription, language);
 }
 
 const PORTFOLIO_PROJECT_LEAK_TERMS = [
@@ -678,18 +750,19 @@ function mergeTailoredResumeData(params: {
 	projectCatalog: { id: string; name: string; period: string; stack: string; description: string; url: string }[];
 	payload: LlmTailoredPayload;
 	language: TailorLanguage;
-	jobContext?: string;
+	roleText?: string;
+	jobDescription?: string;
 }): { tailoredData: ResumeData; diff: TailorDiff } {
 	const original = structuredClone(params.originalData);
 	const tailored = structuredClone(params.originalData);
 	applyLocalizedSectionTitles(tailored, params.language);
 
-	// 1. Headline (strict broad IT pipe-separated format)
+	// 1. Headline (strict broad IT pipe-separated format, mutually exclusive primary role)
 	tailored.basics.headline = normalizeTailoredHeadline(
 		params.payload.headline,
-		original.basics.headline,
 		params.language,
-		params.jobContext,
+		params.roleText ?? "",
+		params.jobDescription ?? "",
 	);
 
 	// 2. Summary
@@ -746,18 +819,39 @@ function mergeTailoredResumeData(params: {
 			) ??
 			params.payload.experiences[index];
 
-		const originalBullets = extractBulletsFromHtml(canonical.description);
-		const sanitizedMatchedBullets = filterLeakedProjectBullets(
-			(matched?.bullets ?? []).map((bullet) => sanitizeBulletText(bullet, params.language)).filter(Boolean),
-			canonical.description,
+		const dossierExp = params.dossierResumeJson?.sections.experience.items.find(
+			(item) =>
+				item.id === canonical.id ||
+				item.company.toLowerCase().includes(canonical.company.toLowerCase()) ||
+				canonical.company.toLowerCase().includes(item.company.toLowerCase()),
 		);
-		const fallbackBullets = originalBullets
+		const originalBullets = extractBulletsFromHtml(canonical.description);
+		const dossierFallbackBullets = extractBulletsFromHtml(dossierExp?.description ?? "")
 			.map((bullet) => sanitizeBulletText(bullet, params.language))
 			.filter(Boolean);
-		const tailoredBullets = (sanitizedMatchedBullets.length >= 2 ? sanitizedMatchedBullets : fallbackBullets).slice(
-			0,
-			5,
+		const fallbackBullets = (
+			dossierFallbackBullets.length >= 2
+				? dossierFallbackBullets
+				: originalBullets.map((bullet) => sanitizeBulletText(bullet, params.language)).filter(Boolean)
+		).slice(0, 5);
+
+		const sanitizedMatchedBullets = filterLeakedProjectBullets(
+			(matched?.bullets ?? []).map((bullet) => sanitizeBulletText(bullet, params.language)).filter(Boolean),
+			`${canonical.description} ${dossierExp?.description ?? ""}`,
 		);
+
+		const isNexti = /nexti/i.test(canonical.company);
+		const matchedJoined = sanitizedMatchedBullets.join(" ");
+		const nextiRealProjectHits = isNexti
+			? [
+					/tcc|banca|reitoria/i.test(matchedJoined),
+					/projeto.? integrador|\bpi\b|qr\s*code/i.test(matchedJoined),
+					/sal[aã]o|comanda|estoque|comiss[aõ]/i.test(matchedJoined),
+				].filter(Boolean).length
+			: 3;
+
+		const useMatched = sanitizedMatchedBullets.length >= 2 && (!isNexti || nextiRealProjectHits >= 2);
+		const tailoredBullets = (useMatched ? sanitizedMatchedBullets : fallbackBullets).slice(0, 5);
 
 		const tailoredPosition = matched?.position
 			? stripHtml(params.language === "pt-BR" ? enforcePortugueseRules(matched.position) : matched.position) ||
@@ -1150,7 +1244,8 @@ export async function tailorResumePreview(params: {
 		projectCatalog,
 		payload,
 		language: params.input.language,
-		jobContext: `${params.input.role} ${params.input.jobDescription.slice(0, 1500)}`,
+		roleText: params.input.role,
+		jobDescription: params.input.jobDescription.slice(0, 2000),
 	});
 
 	const labelParts = [params.input.company.trim(), params.input.role.trim()].filter(Boolean);
