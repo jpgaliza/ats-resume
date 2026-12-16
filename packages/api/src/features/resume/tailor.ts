@@ -455,8 +455,9 @@ MANDATORY FACTUAL GUARDRAILS (ZERO HALLUCINATION):
 3. Only select projects from the candidate's real project catalog in the Base Resume / Master Dossier.
 4. NEVER put literal square brackets like [Accomplished] or [Implementou] in the text.
 5. You ARE encouraged to rewrite descriptions for maximum job fit using the Google XYZ formula, inject relevant technical skills/keywords truthfully supported by the candidate's dossier, reorder/group skills by job relevance, and mark irrelevant projects or optional sections (e.g. interests, awards, volunteer, references, profiles, certifications) as hidden.
-6. Headline MUST be concise (<= 65 characters), plain text without HTML, formatted with pipe tokens like: "Target Role | Core Specialty | Top Tech 1 | Top Tech 2".
-7. Summary MUST be an HTML paragraph (<p>...</p>) written from the CANDIDATE'S perspective highlighting factual experience and matching skills with <strong> tags (NEVER write "The internship aims to..." or copy job-ad phrasing as if describing the job opening).
+6. Headline MUST keep the pipe-separated broad IT style: "Role or Broad Area | Discipline | Discipline | Discipline" (3 to 4 concise general IT/engineering areas separated by " | ", <= 70 characters, plain text). Examples: "Desenvolvedor Full Stack | Engenharia de Software | Sistemas Web | Banco de Dados" or "Gestão de Projetos de TI | Engenharia de Software | Análise de Dados | Metodologias Ágeis". NEVER write prose sentences ("com foco em Next.js...") and NEVER highlight only a single framework like Next.js/React/Laravel in the headline.
+7. Summary MUST be an HTML paragraph (<p>...</p>) tailored specifically to THIS job's target role, domain, and top 3 requirements from the candidate's perspective, highlighting concrete matching experience and <strong>skills</strong>. Avoid generic boilerplate like "atua em diversos contextos" — make every job opening's summary visibly distinct.
+8. Experience bullets MUST describe ONLY real work performed at that specific employer in the Base Resume / Master Dossier. NEVER move personal portfolio projects (devroast, Plafon, StudyRats, Onde-Assistir, Mestre Noza, CO2/ESP32) into employer experience bullets.
 
 RETURN ONLY A SINGLE VALID JSON OBJECT matching this exact structure (no markdown commentary outside JSON):
 {
@@ -584,22 +585,86 @@ const HIDEABLE_SECTIONS = new Set([
 	"projects",
 ]);
 
+function buildBroadHeadlineFromContext(contextText: string, language: TailorLanguage): string | null {
+	const text = contextText.toLowerCase();
+	const picks: string[] = [];
+	const rules: [RegExp, string, string][] = [
+		[/projeto|pmo|scrum|kanban|gestão|governança|ágil|agile/, "Gestão de Projetos de TI", "IT Project Management"],
+		[/back-?end|api|rest|servidor|arquitetura/, "Desenvolvedor Back-End", "Back-End Developer"],
+		[/front-?end|interface|\bui\b|\bux\b/, "Desenvolvedor Front-End", "Front-End Developer"],
+		[/dados|sql|postgres|mysql|banco|bi|power bi|excel/, "Banco de Dados & Análise", "Databases & Analytics"],
+		[/full\s*stack|software|web|sistema/, "Desenvolvedor Full Stack", "Full Stack Developer"],
+		[/suporte|infra|rede|linux|windows|cloud/, "Infraestrutura & Suporte de TI", "IT Infrastructure & Support"],
+	];
+	for (const [pattern, ptLabel, enLabel] of rules) {
+		if (pattern.test(text)) picks.push(language === "pt-BR" ? ptLabel : enLabel);
+	}
+	if (picks.length < 2) return null;
+	return [...new Set(picks)].slice(0, 4).join(" | ");
+}
+
+function normalizeTailoredHeadline(
+	rawHeadline: string,
+	originalHeadline: string,
+	language: TailorLanguage,
+	jobContext = "",
+): string {
+	const stripped = stripHtml(rawHeadline)
+		.replace(
+			/\b(?:com foco em|com expertise em|com experiência em|especializado em|focused on|with experience in)\b[\s\S]*$/i,
+			"",
+		)
+		.trim();
+	const cleaned = language === "pt-BR" ? enforcePortugueseRules(stripped) : stripped;
+	const parts = cleaned
+		.split("|")
+		.map((part) => part.trim())
+		.filter((part) => part.length > 0 && part.length <= 36);
+
+	if (parts.length >= 2) {
+		return parts.slice(0, 4).join(" | ").slice(0, 80);
+	}
+	return buildBroadHeadlineFromContext(jobContext, language) ?? originalHeadline;
+}
+
+const PORTFOLIO_PROJECT_LEAK_TERMS = [
+	"devroast",
+	"plafon",
+	"studyrats",
+	"onde-assistir",
+	"onde assistir",
+	"mestre noza",
+	"esp32",
+	"monitoramento de co2",
+];
+
+function filterLeakedProjectBullets(bullets: string[], canonicalDescription: string): string[] {
+	const canonicalLower = canonicalDescription.toLowerCase();
+	return bullets.filter((bullet) => {
+		const lower = bullet.toLowerCase();
+		return !PORTFOLIO_PROJECT_LEAK_TERMS.some((term) => lower.includes(term) && !canonicalLower.includes(term));
+	});
+}
+
 function mergeTailoredResumeData(params: {
 	originalData: ResumeData;
 	dossierResumeJson: ResumeData | null;
 	projectCatalog: { id: string; name: string; period: string; stack: string; description: string; url: string }[];
 	payload: LlmTailoredPayload;
 	language: TailorLanguage;
+	jobContext?: string;
 }): { tailoredData: ResumeData; diff: TailorDiff } {
 	const original = structuredClone(params.originalData);
 	const tailored = structuredClone(params.originalData);
 	applyLocalizedSectionTitles(tailored, params.language);
 
-	// 1. Headline
-	const cleanedHeadline = stripHtml(params.payload.headline);
-	if (cleanedHeadline) {
-		tailored.basics.headline = params.language === "pt-BR" ? enforcePortugueseRules(cleanedHeadline) : cleanedHeadline;
-	}
+	// 1. Headline (strict broad IT pipe-separated format)
+	tailored.basics.headline = normalizeTailoredHeadline(
+		params.payload.headline,
+		original.basics.headline,
+		params.language,
+		params.jobContext,
+	);
 
 	// 2. Summary
 	const cleanedSummary = sanitizeRichText(params.payload.summary, params.language);
@@ -656,11 +721,17 @@ function mergeTailoredResumeData(params: {
 			params.payload.experiences[index];
 
 		const originalBullets = extractBulletsFromHtml(canonical.description);
-		const rawBullets = matched?.bullets.length ? matched.bullets : originalBullets;
-		const tailoredBullets = rawBullets
+		const sanitizedMatchedBullets = filterLeakedProjectBullets(
+			(matched?.bullets ?? []).map((bullet) => sanitizeBulletText(bullet, params.language)).filter(Boolean),
+			canonical.description,
+		);
+		const fallbackBullets = originalBullets
 			.map((bullet) => sanitizeBulletText(bullet, params.language))
-			.filter(Boolean)
-			.slice(0, 5);
+			.filter(Boolean);
+		const tailoredBullets = (sanitizedMatchedBullets.length >= 2 ? sanitizedMatchedBullets : fallbackBullets).slice(
+			0,
+			5,
+		);
 
 		const tailoredPosition = matched?.position
 			? stripHtml(params.language === "pt-BR" ? enforcePortugueseRules(matched.position) : matched.position) ||
@@ -961,7 +1032,7 @@ export async function tailorResumePreview(params: {
 	const timeoutSignal = AbortSignal.timeout(180_000);
 	const abortSignal = params.signal ? AbortSignal.any([params.signal, timeoutSignal]) : timeoutSignal;
 	const promptOptions = {
-		temperature: 0.2,
+		temperature: 0.55,
 		maxRetries: 0,
 		abortSignal,
 		system: buildTailoringSystemPrompt(params.input.language),
@@ -1049,6 +1120,7 @@ export async function tailorResumePreview(params: {
 		projectCatalog,
 		payload,
 		language: params.input.language,
+		jobContext: `${params.input.role} ${params.input.jobDescription.slice(0, 1500)}`,
 	});
 
 	const labelParts = [params.input.company.trim(), params.input.role.trim()].filter(Boolean);
