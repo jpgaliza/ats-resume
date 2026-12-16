@@ -246,21 +246,45 @@ function extractBulletsFromHtml(html: string): string[] {
 	return plain ? [plain] : [];
 }
 
+const THIRD_TO_FIRST_PERSON_VERBS: [RegExp, string][] = [
+	[/\bDesenvolveu\b/g, "Desenvolvi"],
+	[/\bImplementou\b/g, "Implementei"],
+	[/\bOtimizou\b/g, "Otimizei"],
+	[/\bProjetou\b/g, "Projetei"],
+	[/\bEstruturou\b/g, "Estruturei"],
+	[/\bCriou\b/g, "Criei"],
+	[/\bAutomatizou\b/g, "Automatizei"],
+	[/\bColaborou\b/g, "Colaborei"],
+	[/\bReduziu\b/g, "Reduzi"],
+	[/\bGerenciou\b/g, "Gerenciei"],
+	[/\bIntegrou\b/g, "Integrei"],
+	[/\bEntregou\b/g, "Entreguei"],
+	[/\bConstruiu\b/g, "Construí"],
+	[/\bModelou\b/g, "Modelei"],
+	[/\bLiderou\b/g, "Liderei"],
+	[/\bGarantiu\b/g, "Garanti"],
+];
+
 function enforcePortugueseRules(text: string): string {
-	return text
+	let result = text
 		.replace(/\(a\)/gi, "")
 		.replace(/\/a\b/gi, "")
 		.replace(/\(o\/a\)/gi, "")
 		.replace(/\(a\/o\)/gi, "")
-		.replace(/\bOptimizou\b/g, "Otimizou")
-		.replace(/\boptimizou\b/g, "otimizou")
+		.replace(/\bOptimizou\b/g, "Otimizei")
+		.replace(/\boptimizou\b/g, "otimizei")
 		.replace(/\bOptimizei\b/g, "Otimizei")
 		.replace(/\boptimizei\b/g, "otimizei")
 		.replace(/\bOptimização\b/g, "Otimização")
 		.replace(/\boptimização\b/g, "otimização")
 		.replace(/\bteses e dissertações\b/gi, "Trabalhos de Conclusão de Curso (TCC)")
-		.replace(/\s+/g, " ")
-		.trim();
+		.replace(/^(?:<p>)?Eu\s+/i, (match) => (match.startsWith("<p>") ? "<p>" : ""));
+
+	for (const [pattern, replacement] of THIRD_TO_FIRST_PERSON_VERBS) {
+		result = result.replace(pattern, replacement);
+	}
+
+	return result.replace(/\s+/g, " ").trim();
 }
 
 function sanitizeBulletText(text: string, language: TailorLanguage): string {
@@ -434,9 +458,10 @@ function buildTailoringSystemPrompt(language: TailorLanguage): string {
 		language === "pt-BR"
 			? [
 					"OUTPUT LANGUAGE: Brazilian Portuguese (pt-BR) ONLY.",
-					"- Use natural, professional Brazilian Portuguese (e.g., 'Otimizou', never European 'Optimizou').",
+					"- Use natural, professional Brazilian Portuguese (e.g., 'Otimizei', never European 'Optimizou').",
 					"- Use strictly masculine grammatical concordance for the candidate (e.g., 'Estagiário', 'Desenvolvedor', 'Graduando'); NEVER use '(a)', '/a', or '(o/a)'.",
-					"- Google XYZ Formula in pt-BR: Every experience bullet and project description MUST follow '[Strong past-tense action verb + impact/outcome (X)], [as measured/evidenced by contextual scale or metric (Y)], [by doing/using specific technology or practice (Z)]'.",
+					"- Use implied FIRST-PERSON past tense WITHOUT pronouns ('Desenvolvi...', 'Implementei...', 'Otimizei...', 'Estruturei...', NEVER 'Eu desenvolvi' and NEVER third-person 'Desenvolveu', 'Implementou', 'Otimizou').",
+					"- Google XYZ Formula in pt-BR: Every experience bullet and EVERY project description MUST follow '[Verbo na 1ª pessoa do pretérito + impacto/resultado (X)], [medido por escala/evidência concreta (Y)], [por meio de/utilizando tecnologia ou prática específica (Z)]'.",
 				].join("\n")
 			: [
 					"OUTPUT LANGUAGE: American English (en-US) ONLY.",
@@ -523,8 +548,8 @@ function buildTailoringUserPrompt(params: {
 
 	const outputLangDirective =
 		params.language === "en-US"
-			? "- LANGUAGE REQUIREMENT: Translate and write EVERY output field (headline, summary, positions, experience bullets, educationDescription, project descriptions, skillsCategories categories/names) strictly in fluent American English (en-US). Follow Google XYZ: 'Accomplished [X] as measured by [Y], by doing [Z]'."
-			: "- LANGUAGE REQUIREMENT: Write EVERY output field strictly in natural Brazilian Portuguese (pt-BR), using third-person/action-verb phrasing ('Desenvolveu', 'Implementou', 'Otimizou'). Follow XYZ format: '[Ação/Resultado X], [como medido por Y], [por meio de Z]'.";
+			? "- LANGUAGE REQUIREMENT: Translate and write EVERY output field (headline, summary, positions, experience bullets, educationDescription, project descriptions, skillsCategories categories/names) strictly in fluent American English (en-US). Use implied first-person action verbs ('Built...', 'Engineered...', 'Optimized...') in Google XYZ: 'Accomplished [X] as measured by [Y], by doing [Z]'."
+			: "- LANGUAGE REQUIREMENT: Write EVERY output field strictly in natural Brazilian Portuguese (pt-BR), using implied first-person past-tense verbs ('Desenvolvi...', 'Implementei...', 'Otimizei...', NEVER 'Desenvolveu' and NEVER 'Eu '). Follow XYZ format on BOTH experience bullets and project descriptions: '[Verbo 1ª pessoa + Resultado X], [como medido por Y], [por meio de Z]'.";
 
 	return `TARGET APPLICATION:
 - Target Company: ${params.company || "Not specified"}
@@ -535,7 +560,7 @@ TARGET JOB DESCRIPTION:
 ${params.jobDescription.slice(0, 14_000)}
 
 ALLOWED CANONICAL EMPLOYERS (IMMUTABLE): ${JSON.stringify(params.allowedCompanies)}
-ALLOWED CANONICAL PROJECTS (CHOOSE FROM THIS LIST ONLY): ${JSON.stringify(params.allowedProjects)}
+ALLOWED CANONICAL PROJECTS (CHOOSE ONLY TOP 3 MOST RELEVANT): ${JSON.stringify(params.allowedProjects)}
 
 CURRENT BASE RESUME JSON:
 ${JSON.stringify(compactBase, null, 2)}
@@ -546,6 +571,7 @@ OUTPUT REQUIREMENTS (CRITICAL):
 ${outputLangDirective}
 - Return ONE JSON object matching the schema.
 - Write "experiences": include ONLY the canonical employers (${JSON.stringify(params.allowedCompanies)}). Put personal portfolio projects (${JSON.stringify(params.allowedProjects)}) ONLY inside "selectedProjects", NEVER inside "experiences". Each experience MUST have 3 to 5 detailed Google XYZ bullets describing work at that employer.
+- Write "selectedProjects": choose STRICTLY the 3 most relevant projects (at most 3–4, NEVER 6–8!) with concise Google XYZ descriptions and hidden: false.
 - Populate "skillsCategories" with 3 to 5 prioritized categories (comma-separated "technologies") and "injectedSkills" with 4 to 8 matching keywords from the dossier.`;
 }
 
@@ -795,11 +821,14 @@ function mergeTailoredResumeData(params: {
 				url: item.website.url,
 			}));
 
+	const MAX_VISIBLE_PROJECTS = 3;
 	const projectDiffs: TailorDiff["projects"] = [];
 	const selectedProjects: ResumeData["sections"]["projects"]["items"] = [];
 	const seenProjectNames = new Set<string>();
 
 	for (const llmProject of params.payload.selectedProjects) {
+		if (selectedProjects.length >= MAX_VISIBLE_PROJECTS) break;
+		if (llmProject.hidden) continue;
 		const canonical = findMatchingCanonicalProject(llmProject.name, projectCatalog);
 		if (!canonical) continue;
 		const key = canonical.name.toLowerCase();
@@ -862,6 +891,7 @@ function mergeTailoredResumeData(params: {
 
 	for (const [key, section] of sectionEntries) {
 		if (key === "experience" || key === "skills" || key === "education") continue;
+		if (key === "projects" && selectedProjects.length > 0) continue;
 		if (requestedHidden.has(key) || section.items.length === 0) {
 			section.hidden = true;
 		}
