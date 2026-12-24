@@ -611,6 +611,16 @@ const HIDEABLE_SECTIONS = new Set([
 	"projects",
 ]);
 
+function joinHeadlineParts(parts: string[], maxLen = 82): string {
+	const result: string[] = [];
+	for (const part of parts) {
+		const candidate = [...result, part].join(" | ");
+		if (candidate.length > maxLen && result.length >= 2) break;
+		result.push(part);
+	}
+	return result.join(" | ");
+}
+
 function dedupeHeadlineParts(parts: string[]): string[] {
 	const hasFullStack = parts.some((p) => /full\s*-?\s*stack/i.test(p));
 	const filtered: string[] = [];
@@ -633,16 +643,23 @@ function buildBroadHeadlineFromContext(roleText: string, jobDescription: string,
 	const full = `${role} ${jobDescription.toLowerCase()}`;
 	const isPt = language === "pt-BR";
 
-	// 1. Pick strictly ONE primary role (mutually exclusive: Full Stack vs Back-End vs Front-End vs PMO/Data/Infra).
+	// 1. Pick strictly ONE primary role (mutually exclusive: Support/Infra vs PMO vs Back-End vs Front-End vs Full Stack).
+	const isSupportRole =
+		/suporte|infraestrutura|help\s*desk|service\s*desk|assistente de ti|t[eé]cnico de ti|analista de suporte/.test(
+			role,
+		) ||
+		(/suporte t[eé]cnico|manuten[cç][aã]o.*computador|impressoras|apoio na rede/.test(full) &&
+			!/desenvolvedor|developer|software engineer/.test(role));
+
 	let primary: string;
-	if (/pmo|gest[aã]o de projetos|gerente de projetos|project manag|scrum master|agile/.test(role)) {
+	if (isSupportRole) {
+		primary = isPt ? "Suporte Técnico de TI" : "IT Support Specialist";
+	} else if (/pmo|gest[aã]o de projetos|gerente de projetos|project manag|scrum master|agile/.test(role)) {
 		primary = isPt ? "Gestão de Projetos de TI" : "IT Project Management";
 	} else if (/back\s*-?\s*end/.test(role) && !/full\s*-?\s*stack/.test(role)) {
 		primary = isPt ? "Desenvolvedor Back-End" : "Back-End Developer";
 	} else if (/front\s*-?\s*end/.test(role) && !/full\s*-?\s*stack/.test(role)) {
 		primary = isPt ? "Desenvolvedor Front-End" : "Front-End Developer";
-	} else if (/suporte|infraestrutura|help\s*desk/.test(role)) {
-		primary = isPt ? "Infraestrutura & Suporte de TI" : "IT Infrastructure & Support";
 	} else if (/dados|data|bi\b|analytics/.test(role) && !/desenvolvedor|developer|engineer/.test(role)) {
 		primary = isPt ? "Análise de Dados & BI" : "Data Analysis & BI";
 	} else if (/full\s*-?\s*stack|desenvolvedor|developer|engenheir|engineer|software/.test(role)) {
@@ -663,32 +680,40 @@ function buildBroadHeadlineFromContext(roleText: string, jobDescription: string,
 		if (cond) complements.push(isPt ? ptLabel : enLabel);
 	};
 
-	addIf(/engenharia|software|arquitetura|sistemas/.test(full), "Engenharia de Software", "Software Engineering");
-	addIf(/banco|sql|postgres|mysql|modelagem/.test(full), "Banco de Dados", "Databases");
-	addIf(
-		!/gest[aã]o de projetos|project management/i.test(primary) && /projeto|scrum|kanban|pmo|[aá]gil|agile/.test(full),
-		"Gestão de Projetos",
-		"Project Management",
-	);
-	addIf(
-		!/an[aá]lise de dados|data analysis/i.test(primary) && /dados|power bi|excel|indicador|analytics/.test(full),
-		"Análise de Dados",
-		"Data Analysis",
-	);
-	addIf(/api|rest|integra[cç][aã]o/.test(full), "Arquitetura de APIs", "API Architecture");
-	addIf(
-		!/infraestrutura|infrastructure/i.test(primary) && /suporte|infra|linux|redes|cloud|docker/.test(full),
-		"Infraestrutura & DevOps",
-		"Infrastructure & DevOps",
-	);
-	if (complements.length < 2) {
-		complements.push(isPt ? "Sistemas Web" : "Web Systems");
-		complements.push(isPt ? "Banco de Dados" : "Databases");
+	if (isSupportRole) {
+		addIf(/rede|infra|linux|windows|servidor|tcp/.test(full), "Infraestrutura & Redes", "Infrastructure & Networks");
+		addIf(
+			/computador|hardware|impressora|manuten[cç]|sistema|software/.test(full),
+			"Hardware & Sistemas",
+			"Hardware & Systems",
+		);
+		addIf(true, "Engenharia de Software", "Software Engineering");
+	} else {
+		addIf(/engenharia|software|arquitetura|sistemas/.test(full), "Engenharia de Software", "Software Engineering");
+		addIf(/banco|sql|postgres|mysql|modelagem/.test(full), "Banco de Dados", "Databases");
+		addIf(
+			!/gest[aã]o de projetos|project management/i.test(primary) && /projeto|scrum|kanban|pmo|[aá]gil|agile/.test(full),
+			"Gestão de Projetos",
+			"Project Management",
+		);
+		addIf(
+			!/an[aá]lise de dados|data analysis/i.test(primary) && /dados|power bi|excel|indicador|analytics/.test(full),
+			"Análise de Dados",
+			"Data Analysis",
+		);
+		addIf(/api|rest|integra[cç][aã]o/.test(full), "Arquitetura de APIs", "API Architecture");
+		addIf(
+			!/infraestrutura|infrastructure/i.test(primary) && /suporte|infra|linux|redes|cloud|docker/.test(full),
+			"Infraestrutura & DevOps",
+			"Infrastructure & DevOps",
+		);
+		if (complements.length < 2) {
+			complements.push(isPt ? "Sistemas Web" : "Web Systems");
+			complements.push(isPt ? "Banco de Dados" : "Databases");
+		}
 	}
 
-	return dedupeHeadlineParts([primary, ...complements])
-		.join(" | ")
-		.slice(0, 82);
+	return joinHeadlineParts(dedupeHeadlineParts([primary, ...complements]));
 }
 
 function normalizeTailoredHeadline(
@@ -707,10 +732,16 @@ function normalizeTailoredHeadline(
 	const parts = dedupeHeadlineParts(cleaned.split("|"));
 
 	if (parts.length >= 2) {
-		// Ensure primary role matches target role when LLM picked a conflicting dev specialization.
+		// Ensure primary role matches target role when LLM picked a conflicting specialization.
 		const roleLower = roleText.toLowerCase();
+		const fullLower = `${roleLower} ${jobDescription.toLowerCase()}`;
 		const joinedLower = parts.join(" ").toLowerCase();
+		const isSupportJob =
+			/suporte|infraestrutura|help\s*desk|assistente de ti|t[eé]cnico de ti/.test(roleLower) ||
+			(/suporte t[eé]cnico|manuten[cç][aã]o.*computador|impressoras/.test(fullLower) &&
+				!/desenvolvedor|developer|software engineer/.test(roleLower));
 		const roleConflict =
+			(isSupportJob && !/suporte|infra|redes|support/.test(joinedLower)) ||
 			(/pmo|gest[aã]o de projetos/.test(roleLower) && !/projeto|pmo/.test(joinedLower)) ||
 			(/back\s*-?\s*end/.test(roleLower) &&
 				!/full\s*-?\s*stack/.test(roleLower) &&
@@ -719,7 +750,7 @@ function normalizeTailoredHeadline(
 				!/full\s*-?\s*stack/.test(roleLower) &&
 				/full\s*-?\s*stack|back\s*-?\s*end/.test(joinedLower));
 		if (!roleConflict) {
-			return parts.join(" | ").slice(0, 82);
+			return joinHeadlineParts(parts);
 		}
 	}
 	return buildBroadHeadlineFromContext(roleText, jobDescription, language);
@@ -772,7 +803,7 @@ function mergeTailoredResumeData(params: {
 		tailored.summary.hidden = false;
 	}
 
-	// 3. Skills
+	// 3. Skills (single-column compact rows, max 4 categories, max 8 items per category to guarantee 1-page fit)
 	const originalSkillText = [
 		...original.sections.skills.items.map((item) => `${item.name} ${item.proficiency} ${item.keywords.join(" ")}`),
 		stripHtml(original.summary.content),
@@ -781,16 +812,20 @@ function mergeTailoredResumeData(params: {
 		.toLowerCase();
 
 	if (params.payload.skillsCategories.length > 0) {
-		tailored.sections.skills.items = params.payload.skillsCategories.slice(0, 6).map((cat, index) => ({
-			id: original.sections.skills.items[index]?.id ?? `skill-${index + 1}-${generateId().slice(0, 8)}`,
-			hidden: false,
-			icon: "",
-			iconColor: "",
-			name: `${stripHtml(cat.category).replace(/:+$/, "")}:`,
-			proficiency: stripHtml(cat.technologies),
-			level: 0,
-			keywords: [],
-		}));
+		tailored.sections.skills.items = params.payload.skillsCategories.slice(0, 4).map((cat, index) => {
+			const conciseSkills = [...new Set(tokenizeKeywords(cat.technologies))].slice(0, 8).join(", ");
+			return {
+				id: original.sections.skills.items[index]?.id ?? `skill-${index + 1}-${generateId().slice(0, 8)}`,
+				hidden: false,
+				icon: "",
+				iconColor: "",
+				name: `${stripHtml(cat.category).replace(/:+$/, "")}:`,
+				proficiency: conciseSkills || stripHtml(cat.technologies),
+				level: 0,
+				keywords: [],
+			};
+		});
+		tailored.sections.skills.columns = 1;
 		tailored.sections.skills.hidden = false;
 	}
 
@@ -863,7 +898,8 @@ function mergeTailoredResumeData(params: {
 				? `<ul>${tailoredBullets.map((bullet) => `<li>${bullet}</li>`).join("")}</ul>`
 				: canonical.description;
 
-		const hidden = Boolean(matched?.hidden);
+		// Never hide the candidate's canonical work experience when there is only 1 employer or it is NExTI.
+		const hidden = canonicalExperiences.length <= 1 || isNexti ? false : Boolean(matched?.hidden);
 		expDiffs.push({
 			id: canonical.id,
 			company: canonical.company,
@@ -885,16 +921,19 @@ function mergeTailoredResumeData(params: {
 	tailored.sections.experience.items = updatedExperiences;
 	tailored.sections.experience.hidden = updatedExperiences.length === 0;
 
-	// 5. Education description (factual lock on school, degree, period, dates)
+	// 5. Education description (factual lock on school, degree, period, dates; reject hallucinated graduation/NExTI text)
 	if (tailored.sections.education.items.length === 0 && params.dossierResumeJson?.sections.education.items.length) {
 		tailored.sections.education.items = structuredClone(params.dossierResumeJson.sections.education.items);
 	}
 	const originalEduDesc = stripHtml(
 		original.sections.education.items[0]?.description || original.sections.education.items[0]?.area || "",
 	);
-	const tailoredEduDescHtml = params.payload.educationDescription
-		? sanitizeRichText(params.payload.educationDescription, params.language)
-		: "";
+	const rawEduText = stripHtml(params.payload.educationDescription);
+	const eduLooksHallucinated = /conclu[ií]|formado|graduado em 202[0-6]|nexti|federal|ufc|usp|unicamp/i.test(
+		rawEduText,
+	);
+	const tailoredEduDescHtml =
+		rawEduText && !eduLooksHallucinated ? sanitizeRichText(params.payload.educationDescription, params.language) : "";
 	if (tailored.sections.education.items[0] && tailoredEduDescHtml) {
 		tailored.sections.education.items[0] = {
 			...tailored.sections.education.items[0],
@@ -971,12 +1010,19 @@ function mergeTailoredResumeData(params: {
 		tailored.sections.projects.hidden = selectedProjects.every((item) => item.hidden);
 	}
 
-	// 7. Hidden Sections
+	// 7. Hidden Sections & Compact 1-Page ATS Layout
+	const jobMentionsCertifications = /certifica[cç]|aws|azure|scrum|itil|ccna|comptia/i.test(
+		`${params.roleText ?? ""} ${params.jobDescription ?? ""}`,
+	);
 	const requestedHidden = new Set(
 		params.payload.hiddenSections
 			.map((name) => name.trim().toLowerCase())
 			.filter((name) => HIDEABLE_SECTIONS.has(name)),
 	);
+	if (!jobMentionsCertifications) {
+		requestedHidden.add("publications");
+		requestedHidden.add("certifications");
+	}
 	const sectionEntries = Object.entries(tailored.sections) as [
 		keyof ResumeData["sections"],
 		ResumeData["sections"][keyof ResumeData["sections"]],
@@ -991,6 +1037,15 @@ function mergeTailoredResumeData(params: {
 		}
 		if (section.hidden) hiddenSections.push(key);
 	}
+
+	// Enforce compact 1-page typography & margins so tailored PDFs fit cleanly on a single A4 page.
+	tailored.metadata.page.marginX = Math.min(tailored.metadata.page.marginX, 14);
+	tailored.metadata.page.marginY = Math.min(tailored.metadata.page.marginY, 12);
+	tailored.metadata.page.gapY = Math.min(tailored.metadata.page.gapY, 4);
+	tailored.metadata.typography.body.fontSize = Math.min(tailored.metadata.typography.body.fontSize, 8.5);
+	tailored.metadata.typography.body.lineHeight = Math.min(tailored.metadata.typography.body.lineHeight, 1.32);
+	tailored.metadata.typography.heading.fontSize = Math.min(tailored.metadata.typography.heading.fontSize, 11);
+	tailored.metadata.typography.heading.lineHeight = Math.min(tailored.metadata.typography.heading.lineHeight, 1.3);
 
 	const validatedTailored = parseResumeData(tailored);
 
