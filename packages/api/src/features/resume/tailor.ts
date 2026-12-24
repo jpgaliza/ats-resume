@@ -577,24 +577,24 @@ ${outputLangDirective}
 
 function applyLocalizedSectionTitles(data: ResumeData, language: TailorLanguage): void {
 	if (language === "en-US") {
-		data.summary.title = "SUMMARY";
-		data.sections.experience.title = "EXPERIENCE";
-		data.sections.education.title = "EDUCATION";
-		data.sections.projects.title = "PROJECTS";
-		data.sections.skills.title = "SKILLS";
-		data.sections.publications.title = "COURSES & CERTIFICATIONS";
-		data.sections.languages.title = "LANGUAGES";
-		data.sections.certifications.title = "CERTIFICATIONS";
+		data.summary.title = "Summary";
+		data.sections.experience.title = "Experience";
+		data.sections.education.title = "Education";
+		data.sections.projects.title = "Projects";
+		data.sections.skills.title = "Skills";
+		data.sections.publications.title = "Courses & Certifications";
+		data.sections.languages.title = "Languages";
+		data.sections.certifications.title = "Certifications";
 		data.metadata.page.locale = "en-US";
 	} else {
-		data.summary.title = "RESUMO";
-		data.sections.experience.title = "EXPERIÊNCIA";
-		data.sections.education.title = "FORMAÇÃO";
-		data.sections.projects.title = "PROJETOS";
-		data.sections.skills.title = "HABILIDADES";
-		data.sections.publications.title = "CURSOS E CERTIFICAÇÕES";
-		data.sections.languages.title = "IDIOMAS";
-		data.sections.certifications.title = "CERTIFICAÇÕES";
+		data.summary.title = "Resumo";
+		data.sections.experience.title = "Experiência";
+		data.sections.education.title = "Formação";
+		data.sections.projects.title = "Projetos";
+		data.sections.skills.title = "Habilidades";
+		data.sections.publications.title = "Cursos e Certificações";
+		data.sections.languages.title = "Idiomas";
+		data.sections.certifications.title = "Certificações";
 		data.metadata.page.locale = "pt-BR";
 	}
 }
@@ -813,7 +813,7 @@ function mergeTailoredResumeData(params: {
 
 	if (params.payload.skillsCategories.length > 0) {
 		tailored.sections.skills.items = params.payload.skillsCategories.slice(0, 4).map((cat, index) => {
-			const conciseSkills = [...new Set(tokenizeKeywords(cat.technologies))].slice(0, 8).join(", ");
+			const conciseSkills = [...new Set(tokenizeKeywords(cat.technologies))].slice(0, 6).join(", ");
 			return {
 				id: original.sections.skills.items[index]?.id ?? `skill-${index + 1}-${generateId().slice(0, 8)}`,
 				hidden: false,
@@ -825,7 +825,7 @@ function mergeTailoredResumeData(params: {
 				keywords: [],
 			};
 		});
-		tailored.sections.skills.columns = 1;
+		tailored.sections.skills.columns = Math.min(4, Math.max(2, tailored.sections.skills.items.length));
 		tailored.sections.skills.hidden = false;
 	}
 
@@ -1038,14 +1038,52 @@ function mergeTailoredResumeData(params: {
 		if (section.hidden) hiddenSections.push(key);
 	}
 
-	// Enforce compact 1-page typography & margins so tailored PDFs fit cleanly on a single A4 page.
-	tailored.metadata.page.marginX = Math.min(tailored.metadata.page.marginX, 14);
-	tailored.metadata.page.marginY = Math.min(tailored.metadata.page.marginY, 12);
-	tailored.metadata.page.gapY = Math.min(tailored.metadata.page.gapY, 4);
-	tailored.metadata.typography.body.fontSize = Math.min(tailored.metadata.typography.body.fontSize, 8.5);
-	tailored.metadata.typography.body.lineHeight = Math.min(tailored.metadata.typography.body.lineHeight, 1.32);
-	tailored.metadata.typography.heading.fontSize = Math.min(tailored.metadata.typography.heading.fontSize, 11);
-	tailored.metadata.typography.heading.lineHeight = Math.min(tailored.metadata.typography.heading.lineHeight, 1.3);
+	// Enforce exact canonical Rhyhorn monochrome styling (PT Sans 8.5 / 11.5, slate gray #52525c, zero red, no icons).
+	const dossierMeta = params.dossierResumeJson?.metadata;
+	tailored.metadata.template = dossierMeta?.template ?? "rhyhorn";
+	tailored.metadata.design.colors = {
+		primary: dossierMeta?.design.colors.primary ?? "rgba(82, 82, 92, 1)",
+		text: dossierMeta?.design.colors.text ?? "rgb(23, 19, 19)",
+		background: dossierMeta?.design.colors.background ?? "rgba(255, 255, 255, 1)",
+	};
+	tailored.metadata.typography = {
+		body: {
+			fontFamily: dossierMeta?.typography.body.fontFamily ?? "PT Sans",
+			fontWeights: dossierMeta?.typography.body.fontWeights ?? ["400"],
+			fontSize: dossierMeta?.typography.body.fontSize ?? 8.5,
+			lineHeight: Math.min(dossierMeta?.typography.body.lineHeight ?? 1.45, 1.45),
+		},
+		heading: {
+			fontFamily: dossierMeta?.typography.heading.fontFamily ?? "PT Sans",
+			fontWeights: dossierMeta?.typography.heading.fontWeights ?? ["600"],
+			fontSize: dossierMeta?.typography.heading.fontSize ?? 11.5,
+			lineHeight: Math.min(dossierMeta?.typography.heading.lineHeight ?? 1.45, 1.45),
+		},
+	};
+	tailored.metadata.page = {
+		...tailored.metadata.page,
+		format: "a4",
+		locale: params.language,
+		gapX: dossierMeta?.page.gapX ?? 4,
+		gapY: dossierMeta?.page.gapY ?? 6,
+		marginX: dossierMeta?.page.marginX ?? 18,
+		marginY: Math.min(dossierMeta?.page.marginY ?? 18, 16),
+		hideLinkUnderline: false,
+		hideIcons: true,
+		hideSectionIcons: true,
+	};
+	tailored.metadata.layout = {
+		sidebarWidth: 35,
+		pages: [
+			{
+				fullWidth: false,
+				main: ["summary", "education", "experience", "projects", "skills", "publications", "languages"],
+				sidebar: [],
+			},
+		],
+	};
+	tailored.sections.publications.columns = 4;
+	tailored.sections.languages.columns = 2;
 
 	const validatedTailored = parseResumeData(tailored);
 
