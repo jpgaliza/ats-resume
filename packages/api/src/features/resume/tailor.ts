@@ -1039,35 +1039,34 @@ function mergeTailoredResumeData(params: {
 	}
 
 	// Enforce exact canonical Rhyhorn monochrome styling (PT Sans 8.5 / 11.5, slate gray #52525c, zero red, no icons).
-	const dossierMeta = params.dossierResumeJson?.metadata;
-	tailored.metadata.template = dossierMeta?.template ?? "rhyhorn";
+	tailored.metadata.template = "rhyhorn";
 	tailored.metadata.design.colors = {
-		primary: dossierMeta?.design.colors.primary ?? "rgba(82, 82, 92, 1)",
-		text: dossierMeta?.design.colors.text ?? "rgb(23, 19, 19)",
-		background: dossierMeta?.design.colors.background ?? "rgba(255, 255, 255, 1)",
+		primary: "rgba(82, 82, 92, 1)",
+		text: "rgba(23, 19, 19, 1)",
+		background: "rgba(255, 255, 255, 1)",
 	};
 	tailored.metadata.typography = {
 		body: {
-			fontFamily: dossierMeta?.typography.body.fontFamily ?? "PT Sans",
-			fontWeights: dossierMeta?.typography.body.fontWeights ?? ["400"],
-			fontSize: dossierMeta?.typography.body.fontSize ?? 8.5,
-			lineHeight: Math.min(dossierMeta?.typography.body.lineHeight ?? 1.45, 1.45),
+			fontFamily: "PT Sans",
+			fontWeights: ["400"],
+			fontSize: 8.5,
+			lineHeight: 1.45,
 		},
 		heading: {
-			fontFamily: dossierMeta?.typography.heading.fontFamily ?? "PT Sans",
-			fontWeights: dossierMeta?.typography.heading.fontWeights ?? ["600"],
-			fontSize: dossierMeta?.typography.heading.fontSize ?? 11.5,
-			lineHeight: Math.min(dossierMeta?.typography.heading.lineHeight ?? 1.45, 1.45),
+			fontFamily: "PT Sans",
+			fontWeights: ["600"],
+			fontSize: 11.5,
+			lineHeight: 1.45,
 		},
 	};
 	tailored.metadata.page = {
 		...tailored.metadata.page,
 		format: "a4",
 		locale: params.language,
-		gapX: dossierMeta?.page.gapX ?? 4,
-		gapY: dossierMeta?.page.gapY ?? 6,
-		marginX: dossierMeta?.page.marginX ?? 18,
-		marginY: Math.min(dossierMeta?.page.marginY ?? 18, 16),
+		gapX: 4,
+		gapY: 6,
+		marginX: 18,
+		marginY: 16,
 		hideLinkUnderline: false,
 		hideIcons: true,
 		hideSectionIcons: true,
